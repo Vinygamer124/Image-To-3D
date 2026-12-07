@@ -20,6 +20,20 @@ object MeshBuilder {
             x.isFinite() && y.isFinite() && z.isFinite() && z > 1e-6f && (valid == null || valid[i])
         }
 
+        // Loại điểm quá xa (trời, nền vô cực) - nguyên nhân làm model bị co nhỏ / ở rất xa
+        run {
+            val zz = FloatArray(n)
+            var m = 0
+            for (i in 0 until n) if (ok[i]) zz[m++] = pts[3 * i + 2]
+            if (m > 0) {
+                val s = zz.copyOf(m).also { it.sort() }
+                val med = s[m / 2]
+                val p99 = s[((m - 1) * 0.99f).toInt()]
+                val cut = min(p99, med * 4f)
+                for (i in 0 until n) if (ok[i] && pts[3 * i + 2] > cut) ok[i] = false
+            }
+        }
+
         val idx = IntArray(6 * (w - 1) * (h - 1))
         var ic = 0
         val remap = IntArray(n) { -1 }
@@ -56,7 +70,7 @@ object MeshBuilder {
             dist[remap[s]] = Math.sqrt(dx * dx + dy * dy + dz * dz).toFloat()
         }
         val sorted = dist.copyOf().also { it.sort() }
-        val p98 = sorted[((vc - 1) * 0.98f).toInt()]
+        val p98 = sorted[((vc - 1) * 0.95f).toInt()]
         val scale = if (p98 > 1e-6f) 1f / p98 else 1f
 
         // Lật y, z (OpenCV -> OpenGL) để nhìn từ camera thấy đúng mặt trước

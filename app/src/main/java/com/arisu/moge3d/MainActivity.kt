@@ -10,7 +10,12 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.widget.LinearLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
@@ -32,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private var hasImage = false
     private var shownMesh: Mesh? = null
     private var exportFormat = "ply"
+    private var fullscreen = false
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onImagePicked(uri)
@@ -69,6 +75,13 @@ class MainActivity : AppCompatActivity() {
         }
         b.btnPly.setOnClickListener { exportFormat = "ply"; createDoc.launch("model_3d.ply") }
         b.btnObj.setOnClickListener { exportFormat = "obj"; createDoc.launch("model_3d.obj") }
+        b.btnFullscreen.setOnClickListener { setFullscreen(!fullscreen) }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (fullscreen) setFullscreen(false)
+                else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+            }
+        })
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -160,6 +173,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Toàn màn hình ----------
+    private fun setFullscreen(on: Boolean) {
+        fullscreen = on
+        val vis = if (on) View.GONE else View.VISIBLE
+        b.toolbar.visibility = vis
+        b.statusCard.visibility = vis
+        b.btnRow.visibility = vis
+        b.exportRow.visibility = if (!on && AppState.state.value.stage == Stage.DONE) View.VISIBLE else View.GONE
+
+        val d = resources.displayMetrics.density
+        val m = if (on) 0 else (16 * d).toInt()
+        val lp = b.meshCard.layoutParams as LinearLayout.LayoutParams
+        lp.setMargins(m, 0, m, 0)
+        b.meshCard.layoutParams = lp
+        b.meshCard.radius = if (on) 0f else 20 * d
+        b.btnFullscreen.setImageResource(if (on) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
+
+        val c = WindowCompat.getInsetsController(window, b.root)
+        if (on) {
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            c.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     // ---------- Hiển thị ----------
     private fun render(s: UiState) {
         b.tvStep.text = if (s.step > 0) "Bước ${s.step}/4" else ""
@@ -189,11 +228,13 @@ class MainActivity : AppCompatActivity() {
         b.btnProcess.text = if (s.running) "Huỷ" else "Tạo 3D"
         b.btnProcess.isEnabled = s.running || hasImage
         b.btnPick.isEnabled = !s.running
-        b.exportRow.visibility = if (s.stage == Stage.DONE) View.VISIBLE else View.GONE
+        b.exportRow.visibility = if (s.stage == Stage.DONE && !fullscreen) View.VISIBLE else View.GONE
 
         val mesh = AppState.mesh
         val showMesh = s.stage == Stage.DONE && mesh != null
+        if (!showMesh && fullscreen) setFullscreen(false)
         b.meshView.visibility = if (showMesh) View.VISIBLE else View.GONE
+        b.btnFullscreen.visibility = if (showMesh) View.VISIBLE else View.GONE
         b.preview.visibility = if (!showMesh && hasImage) View.VISIBLE else View.GONE
         b.emptyHint.visibility = if (!showMesh && !hasImage) View.VISIBLE else View.GONE
         if (showMesh && shownMesh !== mesh) { b.meshView.setMesh(mesh); shownMesh = mesh }

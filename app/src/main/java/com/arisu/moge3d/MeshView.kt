@@ -20,7 +20,7 @@ class MeshView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     private val scaleDet = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
-            r.dist = (r.dist / d.scaleFactor).coerceIn(0.8f, 12f)
+            r.dist = (r.dist / Math.pow(d.scaleFactor.toDouble(), 1.4).toFloat()).coerceIn(0.03f, r.defaultDist * 6f)
             requestRender()
             return true
         }
@@ -37,7 +37,7 @@ class MeshView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     init {
         setEGLContextClientVersion(3)
-        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        setEGLConfigChooser(8, 8, 8, 8, 24, 0)
         setRenderer(r)
         renderMode = RENDERMODE_WHEN_DIRTY
         preserveEGLContextOnPause = true
@@ -82,12 +82,14 @@ class MeshRenderer : GLSurfaceView.Renderer {
     @Volatile var dirty = false
     @Volatile var yaw = 0f
     @Volatile var pitch = 0f
+    @Volatile var defaultDist = 3f
     @Volatile var dist = 3f
     @Volatile var panX = 0f
     @Volatile var panY = 0f
 
     private var program = 0
     private var uMvp = 0
+    private var uMv = 0
     private var vbo = 0
     private var ebo = 0
     private var count = 0
@@ -98,7 +100,7 @@ class MeshRenderer : GLSurfaceView.Renderer {
     private val tmp = FloatArray(16)
     private val mvp = FloatArray(16)
 
-    fun reset() { yaw = 0f; pitch = 0f; dist = 3f; panX = 0f; panY = 0f }
+    fun reset() { yaw = 0f; pitch = 0f; dist = defaultDist; panX = 0f; panY = 0f }
 
     fun rotate(dx: Float, dy: Float) {
         yaw += dx * 0.4f
@@ -112,17 +114,23 @@ class MeshRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.08f, 0.08f, 0.10f, 1f)
+        GLES30.glClearColor(0.07f, 0.08f, 0.12f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         program = link(VERT, FRAG)
         uMvp = GLES30.glGetUniformLocation(program, "uMvp")
+        uMv = GLES30.glGetUniformLocation(program, "uMv")
         vbo = 0; ebo = 0; count = 0
         dirty = true            // context mới -> upload lại
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
         GLES30.glViewport(0, 0, w, h)
-        Matrix.perspectiveM(proj, 0, 45f, w.toFloat() / h.coerceAtLeast(1), 0.1f, 100f)
+        val aspect = w.toFloat() / h.coerceAtLeast(1)
+        Matrix.perspectiveM(proj, 0, 45f, aspect, 0.02f, 200f)
+        // Khoảng cách mặc định: vừa khít model (bán kính ~1) theo cả chiều ngang lẫn dọc
+        val old = defaultDist
+        defaultDist = (2.8f / minOf(1f, aspect)).coerceIn(2.8f, 6f)
+        if (dist == old) dist = defaultDist
     }
 
     private fun upload() {
@@ -164,6 +172,7 @@ class MeshRenderer : GLSurfaceView.Renderer {
 
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES30.glUniformMatrix4fv(uMv, 1, false, tmp, 0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 24, 0)
@@ -193,19 +202,30 @@ class MeshRenderer : GLSurfaceView.Renderer {
     private companion object {
         const val VERT = """#version 300 es
 uniform mat4 uMvp;
+uniform mat4 uMv;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aCol;
 out vec3 vCol;
+out vec3 vPos;
 void main() {
     vCol = aCol;
+    vPos = (uMv * vec4(aPos, 1.0)).xyz;
     gl_Position = uMvp * vec4(aPos, 1.0);
 }"""
+        // Đổ bóng nhẹ theo pháp tuyến bề mặt (tính từ đạo hàm vị trí) để thấy rõ khối 3D
         const val FRAG = """#version 300 es
-precision mediump float;
+precision highp float;
 in vec3 vCol;
+in vec3 vPos;
 out vec4 o;
 void main() {
-    o = vec4(vCol, 1.0);
+    vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
+    vec3 v = normalize(-vPos);
+    float facing = abs(dot(n, v));
+    float shade = 0.62 + 0.38 * smoothstep(0.05, 0.9, facing);
+    vec3 c = vCol * shade;
+    c = pow(c, vec3(0.95));
+    o = vec4(c, 1.0);
 }"""
     }
 }
