@@ -5,7 +5,7 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /** vertices: x y z r g b (xen kẽ, 6 float/đỉnh). indices: 3 chỉ số/tam giác (CCW nhìn từ phía camera). */
-class Mesh(val vertices: FloatArray, val indices: IntArray) {
+class Mesh(val vertices: FloatArray, val indices: IntArray, val pano: Boolean = false) {
     val vertexCount get() = vertices.size / 6
     val triCount get() = indices.size / 3
 }
@@ -88,5 +88,70 @@ object MeshBuilder {
             verts[o + 5] = Color.blue(p) / 255f
         }
         return Mesh(verts, idx.copyOf(ic))
+    }
+
+    /** rGrid: khoảng cách xuyên tâm theo lưới equirect (NaN = không hợp lệ). Camera ở gốc toạ độ. */
+    fun buildPano(rGrid: FloatArray, rgb: IntArray, w: Int, h: Int): Mesh {
+        val n = w * h
+        val vals = FloatArray(n)
+        var m = 0
+        for (i in 0 until n) { val r = rGrid[i]; if (r.isFinite() && r > 1e-6f) vals[m++] = r }
+        if (m < n / 50) throw IllegalStateException("Quá ít điểm hợp lệ trong ảnh 360°")
+        val sorted = vals.copyOf(m).also { it.sort() }
+        val med = sorted[m / 2]
+        val cut = med * 6f
+        val far = min(sorted[((m - 1) * 0.95f).toInt()], cut)
+
+        // Điểm không hợp lệ / quá xa (trời...) -> đặt lên mặt cầu xa, chỉ nối với nhau
+        val r = FloatArray(n)
+        val filled = BooleanArray(n)
+        for (i in 0 until n) {
+            val v = rGrid[i]
+            if (v.isFinite() && v > 1e-6f && v <= cut) r[i] = v else { r[i] = far; filled[i] = true }
+        }
+        val rtol = Config.EDGE_RTOL * 1.5f
+        fun edgeOk(a: Int, b: Int) = abs(r[a] - r[b]) <= rtol * min(r[a], r[b])
+
+        val idx = IntArray(6 * (h - 1) * w)
+        var ic = 0
+        val remap = IntArray(n) { -1 }
+        var vc = 0
+        fun emit(v: Int) { if (remap[v] < 0) remap[v] = vc++; idx[ic++] = remap[v] }
+        fun tri(a: Int, b: Int, c: Int) {
+            val good = if (filled[a] && filled[b] && filled[c]) true
+            else !filled[a] && !filled[b] && !filled[c] && edgeOk(a, b) && edgeOk(b, c) && edgeOk(c, a)
+            if (good) { emit(a); emit(b); emit(c) }
+        }
+        for (i in 0 until h - 1) {
+            for (j in 0 until w) {
+                val j2 = (j + 1) % w          // nối vòng quanh mép trái-phải
+                val a = i * w + j; val b = i * w + j2; val c = a + w; val d = (i + 1) * w + j2
+                tri(a, c, b)
+                tri(b, c, d)
+            }
+        }
+        if (vc == 0) throw IllegalStateException("Không tạo được lưới 3D từ ảnh 360°")
+
+        val scale = 1f / med
+        val twoPi = 2.0 * Math.PI
+        val verts = FloatArray(vc * 6)
+        for (s in 0 until n) {
+            val o0 = remap[s]
+            if (o0 < 0) continue
+            val i = s / w; val j = s % w
+            val lat = (0.5 - (i + 0.5) / h) * Math.PI
+            val lon = ((j + 0.5) / w - 0.5) * twoPi
+            val cl = Math.cos(lat)
+            val k = r[s] * scale
+            val o = o0 * 6
+            verts[o] = (cl * Math.sin(lon)).toFloat() * k
+            verts[o + 1] = Math.sin(lat).toFloat() * k
+            verts[o + 2] = (-cl * Math.cos(lon)).toFloat() * k
+            val p = rgb[s]
+            verts[o + 3] = Color.red(p) / 255f
+            verts[o + 4] = Color.green(p) / 255f
+            verts[o + 5] = Color.blue(p) / 255f
+        }
+        return Mesh(verts, idx.copyOf(ic), pano = true)
     }
 }

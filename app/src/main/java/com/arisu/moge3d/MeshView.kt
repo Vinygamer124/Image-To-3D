@@ -20,7 +20,9 @@ class MeshView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     private val scaleDet = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
-            r.dist = (r.dist / Math.pow(d.scaleFactor.toDouble(), 1.4).toFloat()).coerceIn(0.03f, r.defaultDist * 6f)
+            val f = Math.pow(d.scaleFactor.toDouble(), 1.4).toFloat()
+            if (r.pano) r.fov = (r.fov / f).coerceIn(15f, 110f)
+            else r.dist = (r.dist / f).coerceIn(0.03f, r.defaultDist * 6f)
             requestRender()
             return true
         }
@@ -83,6 +85,9 @@ class MeshRenderer : GLSurfaceView.Renderer {
     @Volatile var yaw = 0f
     @Volatile var pitch = 0f
     @Volatile var defaultDist = 3f
+    @Volatile var pano = false
+    @Volatile var fov = 75f
+    private var aspect = 1f
     @Volatile var dist = 3f
     @Volatile var panX = 0f
     @Volatile var panY = 0f
@@ -90,6 +95,7 @@ class MeshRenderer : GLSurfaceView.Renderer {
     private var program = 0
     private var uMvp = 0
     private var uMv = 0
+    private var uShade = 0
     private var vbo = 0
     private var ebo = 0
     private var count = 0
@@ -100,15 +106,16 @@ class MeshRenderer : GLSurfaceView.Renderer {
     private val tmp = FloatArray(16)
     private val mvp = FloatArray(16)
 
-    fun reset() { yaw = 0f; pitch = 0f; dist = defaultDist; panX = 0f; panY = 0f }
+    fun reset() { yaw = 0f; pitch = 0f; dist = defaultDist; panX = 0f; panY = 0f; fov = 75f }
 
     fun rotate(dx: Float, dy: Float) {
-        yaw += dx * 0.4f
-        pitch = (pitch + dy * 0.4f).coerceIn(-89f, 89f)
+        val sp = if (pano) 0.4f * fov / 75f else 0.4f
+        yaw += dx * sp
+        pitch = (pitch + dy * sp).coerceIn(-89f, 89f)
     }
 
     fun pan(dx: Float, dy: Float, viewH: Int) {
-        val k = 0.8284f * dist / viewH.coerceAtLeast(1)   // 2*tan(22.5°) * dist / chiều cao
+        val k = (if (pano) 2f * Math.tan(Math.toRadians(fov / 2.0)).toFloat() else 0.8284f * dist) / viewH.coerceAtLeast(1)   // 2*tan(22.5°) * dist / chiều cao
         panX += dx * k
         panY -= dy * k
     }
@@ -119,14 +126,14 @@ class MeshRenderer : GLSurfaceView.Renderer {
         program = link(VERT, FRAG)
         uMvp = GLES30.glGetUniformLocation(program, "uMvp")
         uMv = GLES30.glGetUniformLocation(program, "uMv")
+        uShade = GLES30.glGetUniformLocation(program, "uShade")
         vbo = 0; ebo = 0; count = 0
         dirty = true            // context mới -> upload lại
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
         GLES30.glViewport(0, 0, w, h)
-        val aspect = w.toFloat() / h.coerceAtLeast(1)
-        Matrix.perspectiveM(proj, 0, 45f, aspect, 0.02f, 200f)
+        aspect = w.toFloat() / h.coerceAtLeast(1)
         // Khoảng cách mặc định: vừa khít model (bán kính ~1) theo cả chiều ngang lẫn dọc
         val old = defaultDist
         defaultDist = (2.8f / minOf(1f, aspect)).coerceIn(2.8f, 6f)
@@ -140,6 +147,7 @@ class MeshRenderer : GLSurfaceView.Renderer {
             vbo = 0; ebo = 0
         }
         val m = mesh
+        pano = m?.pano == true
         if (m == null) { count = 0; return }
         val ids = IntArray(2)
         GLES30.glGenBuffers(2, ids, 0)
@@ -162,7 +170,9 @@ class MeshRenderer : GLSurfaceView.Renderer {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         if (count == 0) return
 
-        Matrix.setLookAtM(view, 0, 0f, 0f, dist, 0f, 0f, 0f, 0f, 1f, 0f)
+        Matrix.perspectiveM(proj, 0, if (pano) fov else 45f, aspect, 0.02f, 300f)
+        if (pano) Matrix.setLookAtM(view, 0, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f)   // camera ở tâm, nhìn ra ngoài
+        else Matrix.setLookAtM(view, 0, 0f, 0f, dist, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.setIdentityM(model, 0)
         Matrix.translateM(model, 0, panX, panY, 0f)
         Matrix.rotateM(model, 0, pitch, 1f, 0f, 0f)
@@ -173,6 +183,7 @@ class MeshRenderer : GLSurfaceView.Renderer {
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
         GLES30.glUniformMatrix4fv(uMv, 1, false, tmp, 0)
+        GLES30.glUniform1f(uShade, if (pano) 0f else 1f)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 24, 0)
@@ -217,12 +228,13 @@ void main() {
 precision highp float;
 in vec3 vCol;
 in vec3 vPos;
+uniform float uShade;
 out vec4 o;
 void main() {
     vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
     vec3 v = normalize(-vPos);
     float facing = abs(dot(n, v));
-    float shade = 0.62 + 0.38 * smoothstep(0.05, 0.9, facing);
+    float shade = mix(1.0, 0.62 + 0.38 * smoothstep(0.05, 0.9, facing), uShade);
     vec3 c = vCol * shade;
     c = pow(c, vec3(0.95));
     o = vec4(c, 1.0);

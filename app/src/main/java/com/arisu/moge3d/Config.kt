@@ -12,5 +12,6 @@ object Config {
     const val MAX_SIDE = 448        // cạnh dài khi suy luận (nếu model cho phép kích thước động)
     const val PATCH = 14            // DINOv2 patch size
     const val NORMALIZE_IMAGENET = false  // đổi true nếu model KHÔNG tự chuẩn hoá bên trong
+    const val PANO_W = 640          // độ phân giải lưới ảnh 360° (rộng x rộng/2)
     const val EDGE_RTOL = 0.08f     // cắt mặt tam giác có chênh lệch độ sâu > 8% (viền vật thể)
 }

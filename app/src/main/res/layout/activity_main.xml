@@ -111,6 +111,14 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/swPano"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="20dp"
+        android:layout_marginBottom="8dp"
+        android:text="Ảnh 360° (equirectangular, tỉ lệ 2:1)" />
+
     <LinearLayout
         android:id="@+id/exportRow"
         android:layout_width="match_parent"

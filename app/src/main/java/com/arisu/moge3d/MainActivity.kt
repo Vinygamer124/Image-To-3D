@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val bmp = withContext(Dispatchers.IO) { ImageUtil.load(f, 1024) }
                     b.preview.setImageBitmap(bmp)
+                    b.swPano.isChecked = bmp.width.toFloat() / bmp.height in 1.9f..2.1f
                     hasImage = true
                     render(AppState.state.value)
                 } catch (_: Exception) {}
@@ -113,6 +114,7 @@ class MainActivity : AppCompatActivity() {
                 hasImage = true
                 AppState.mesh = null
                 b.preview.setImageBitmap(bmp)
+                b.swPano.isChecked = bmp.width.toFloat() / bmp.height in 1.9f..2.1f   // tự nhận diện ảnh 2:1
                 AppState.state.value = UiState(Stage.IDLE, 0, "Đã chọn ảnh", "Bấm “Tạo 3D” để bắt đầu.")
             } catch (e: Exception) {
                 Snackbar.make(b.root, "Không đọc được ảnh: ${e.message}", Snackbar.LENGTH_LONG).show()
@@ -151,7 +153,9 @@ class MainActivity : AppCompatActivity() {
         if (AppState.state.value.running) return
         AppState.mesh = null
         ContextCompat.startForegroundService(
-            this, Intent(this, ProcessingService::class.java).setAction(ProcessingService.ACTION_START)
+            this, Intent(this, ProcessingService::class.java)
+                .setAction(ProcessingService.ACTION_START)
+                .putExtra(ProcessingService.EXTRA_PANO, b.swPano.isChecked)
         )
     }
 
@@ -180,6 +184,7 @@ class MainActivity : AppCompatActivity() {
         b.toolbar.visibility = vis
         b.statusCard.visibility = vis
         b.btnRow.visibility = vis
+        b.swPano.visibility = vis
         b.exportRow.visibility = if (!on && AppState.state.value.stage == Stage.DONE) View.VISIBLE else View.GONE
 
         val d = resources.displayMetrics.density
@@ -228,6 +233,7 @@ class MainActivity : AppCompatActivity() {
         b.btnProcess.text = if (s.running) "Huỷ" else "Tạo 3D"
         b.btnProcess.isEnabled = s.running || hasImage
         b.btnPick.isEnabled = !s.running
+        b.swPano.isEnabled = !s.running
         b.exportRow.visibility = if (s.stage == Stage.DONE && !fullscreen) View.VISIBLE else View.GONE
 
         val mesh = AppState.mesh

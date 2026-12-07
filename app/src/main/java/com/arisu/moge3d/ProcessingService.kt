@@ -31,6 +31,7 @@ class ProcessingService : Service() {
     companion object {
         const val ACTION_START = "com.arisu.moge3d.START"
         const val ACTION_CANCEL = "com.arisu.moge3d.CANCEL"
+        const val EXTRA_PANO = "pano"
         const val CH_PROGRESS = "progress"
         const val CH_DONE = "done"
         const val NOTI_ID = 1
@@ -59,7 +60,10 @@ class ProcessingService : Service() {
             return START_NOT_STICKY
         }
         startInForeground()
-        if (job?.isActive != true) job = scope.launch { process() }
+        if (job?.isActive != true) {
+            val pano = intent?.getBooleanExtra(EXTRA_PANO, false) == true
+            job = scope.launch { process(pano) }
+        }
         return START_NOT_STICKY
     }
 
@@ -73,7 +77,7 @@ class ProcessingService : Service() {
 
     private fun set(s: UiState) { AppState.state.value = s }
 
-    private suspend fun process() {
+    private suspend fun process(pano: Boolean) {
         val obs = scope.launch {
             AppState.state.collect { if (it.running) nm.notify(NOTI_ID, buildNoti(it)) }
         }
@@ -105,12 +109,20 @@ class ProcessingService : Service() {
 
             engine.use {
                 // Bước 3: suy luận
-                set(UiState(Stage.INFERRING, 3, "Đang suy luận hình học 3D", "Chạy trên CPU, vài chục giây tuỳ máy"))
-                // Bước 4: dựng lưới
-                val mesh = it.run(bmp) { set(UiState(Stage.BUILDING, 4, "Đang dựng lưới 3D", "Gần xong…")) }
+                val building = { set(UiState(Stage.BUILDING, 4, "Đang dựng lưới 3D", "Gần xong…")) }
+                val mesh = if (pano) {
+                    set(UiState(Stage.INFERRING, 3, "Đang suy luận ảnh 360°", "Mặt 1/6", 0f))
+                    it.runPano(bmp, { f ->
+                        set(UiState(Stage.INFERRING, 3, "Đang suy luận ảnh 360°", "Mặt $f/6 (cắt ảnh thành 6 hướng)", (f - 1) / 6f))
+                    }, building)
+                } else {
+                    set(UiState(Stage.INFERRING, 3, "Đang suy luận hình học 3D", "Chạy trên CPU, vài chục giây tuỳ máy"))
+                    it.run(bmp, building)
+                }
                 AppState.mesh = mesh
                 set(UiState(Stage.DONE, 4, "Hoàn tất! Mô hình 3D đã sẵn sàng",
-                    "Vuốt: xoay • Chụm: thu phóng • 2 ngón: dời • Chạm đúp: đặt lại\n" +
+                    (if (mesh.pano) "Kéo: nhìn quanh • Chụm: đổi góc nhìn • 2 ngón: dịch chuyển • Chạm đúp: đặt lại\n"
+                            else "Vuốt: xoay • Chụm: thu phóng • 2 ngón: dời • Chạm đúp: đặt lại\n") +
                             "${mesh.vertexCount} đỉnh • ${mesh.triCount} tam giác", 1f))
                 postResult(true, "Chạm để xem và xuất mô hình")
             }
